@@ -1,1 +1,11 @@
-Subplots: recognize the ground height and set the Z origin there as well (so Z = 0 at the ground, not only X/Y = 0 at the tile centre)
+Subplots: the ground height is now found and used as the Z origin, but only via
+split_into_subplots(viewpoint="clear"); the "center" default still leaves Z alone.
+Decide whether to make a ground-referenced viewpoint the default.
+3DMASC (pipeline step 3) is not implemented; the headless pieces are on Oak in
+"Attempting to 3DMASC headless/".
+FuelDeep3D's predictions are only ~75% reproducible run to run (17% on class 2),
+because tiles are sampled at random; consider averaging scores instead of votes.
+Cleaning removes ~5% of a 10 m subplot's points (range thresholds come from
+whole-cloud percentiles); consider clean_pc=False as the subplot default.
+Backprojected subplots stay in subplot-local coordinates; no merge step yet.
+pyproject.toml [project.urls] still points at pypa/sampleproject.

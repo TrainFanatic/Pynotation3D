@@ -100,6 +100,20 @@ def test_backproject_undoes_recentring(tmp_path):
     np.testing.assert_allclose(las.z, [0.1, 0.2, 0.3], atol=1e-3)
 
 
+def test_backproject_undoes_a_3d_offset(tmp_path):
+    make_projection(tmp_path)
+    meta_path = tmp_path / "s_projection.json"
+    meta = json.loads(meta_path.read_text())
+    meta["offset"] = [100.0, -50.0, 7.5]  # a chosen viewpoint shifts Z as well
+    meta["xy_offset"] = [100.0, -50.0]
+    meta_path.write_text(json.dumps(meta))
+    make_annotation(tmp_path / "a.png")
+    las = laspy.read(backproject.backproject_annotation(tmp_path / "a.png", tmp_path, LABELS).las)
+    np.testing.assert_allclose(las.x, [101.0, 102.0, 103.0], atol=1e-3)
+    np.testing.assert_allclose(las.y, [-49.5, -49.75, -49.875], atol=1e-3)
+    np.testing.assert_allclose(las.z, [7.6, 7.7, 7.8], atol=1e-3)
+
+
 def test_backproject_rejects_wrong_size(tmp_path):
     make_projection(tmp_path)
     Image.new("RGB", (5, 5)).save(tmp_path / "small.png")

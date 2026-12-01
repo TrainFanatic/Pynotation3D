@@ -69,13 +69,16 @@ def annotation_to_mask(image, color_to_index, tolerance=3):
     return mask
 
 
-def write_labelled_las(table, classes, out_las, xy_offset=(0.0, 0.0)):
+def write_labelled_las(table, classes, out_las, offset=(0.0, 0.0, 0.0)):
     """Write points with annotated ``classification``, real RGB/intensity and the FuelDeep3D class.
 
-    ``xy_offset`` is added back to X/Y, undoing ``project_point_cloud(recenter=True)``.
+    ``offset`` is the (x, y, z) shift added back to the coordinates, undoing
+    ``project_point_cloud(recenter=True)`` or a chosen viewpoint. A two-value
+    offset is accepted for projections written before Z could be shifted.
     """
     xyz = table[["X", "Y", "Z"]].to_numpy(dtype=np.float64)
-    xyz[:, :2] += np.asarray(xy_offset, dtype=np.float64)
+    offset = np.asarray(offset, dtype=np.float64)
+    xyz[:, :len(offset)] += offset
     header = laspy.LasHeader(point_format=7, version="1.4")
     header.scales = np.array([0.001, 0.001, 0.001])
     header.offsets = xyz.min(axis=0)
@@ -138,7 +141,8 @@ def backproject_annotation(annotation_png, projection, label_map, out_las=None, 
         table, classes = table[keep], classes[keep]
 
     out_las = Path(out_las) if out_las else out_dir / "pcd" / f"{annotation_png.stem}_annotated.las"
-    write_labelled_las(table, classes, out_las, meta.get("xy_offset", (0.0, 0.0)))
+    # "offset" is the 3-D shift; "xy_offset" is what older projections recorded.
+    write_labelled_las(table, classes, out_las, meta.get("offset") or meta.get("xy_offset", (0.0, 0.0, 0.0)))
     ids, counts = np.unique(classes, return_counts=True)
     return BackprojectionOutputs(
         las=out_las, mask_png=mask_png, class_counts={int(i): int(c) for i, c in zip(ids, counts)}

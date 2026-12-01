@@ -46,19 +46,31 @@ def canvas_size(h_res, v_res, h_fov, v_fov):
     return int((v_fov[1] - v_fov[0]) / v_res), int((h_fov[1] - h_fov[0]) / h_res)
 
 
+def shift_points(points, offset, preprocess):
+    """Subtract an (x, y, z) offset from the points and recompute the angle columns.
+
+    The projection measures angles from the origin, so moving the points is how
+    the viewpoint is moved. Returns the offset that was subtracted.
+    """
+    offset = tuple(float(v) for v in offset)
+    for column, value in zip(("X", "Y", "Z"), offset):
+        if value:
+            points[column] -= value
+    if any(offset):
+        points.drop(columns=["azimuth", "elevation", "zenith", "rangemeter"], inplace=True)
+        preprocess.add_angle_range_to_df(points)
+    return offset
+
+
 def recenter_points(points, preprocess):
-    """Shift X/Y so their midpoint is at the origin and recompute the angle columns.
+    """Shift X/Y so their midpoint is at the origin, leaving Z alone.
 
     Same as TLS-SphereMap's ``tools/recenter_geom_feat.py``, applied before
-    projecting. Returns the (x, y) shift that was subtracted.
+    projecting. Returns the (x, y, z) shift that was subtracted.
     """
     cx = float(points["X"].min() + points["X"].max()) / 2
     cy = float(points["Y"].min() + points["Y"].max()) / 2
-    points["X"] -= cx
-    points["Y"] -= cy
-    points.drop(columns=["azimuth", "elevation", "zenith", "rangemeter"], inplace=True)
-    preprocess.add_angle_range_to_df(points)
-    return cx, cy
+    return shift_points(points, (cx, cy, 0.0), preprocess)
 
 
 def _read_points(classified_las, cut_percent, clean_pc, recenter):
@@ -66,8 +78,8 @@ def _read_points(classified_las, cut_percent, clean_pc, recenter):
     points = preprocess.read_and_clean_pcd(
         classified_las, cut_percent=cut_percent, clean_pc=clean_pc, dataset_name=DATASET, flip_mangrove=False
     )
-    xy_offset = recenter_points(points, preprocess) if recenter else (0.0, 0.0)
-    return points, xy_offset
+    offset = recenter_points(points, preprocess) if recenter else (0.0, 0.0, 0.0)
+    return points, offset
 
 
 def _project_full(classified_las, out_dir, stem, size, angular_res, h_fov, v_fov, params,
@@ -76,11 +88,12 @@ def _project_full(classified_las, out_dir, stem, size, angular_res, h_fov, v_fov
     table = out_dir / "pcd" / f"{stem}_{TABLE_KEY}.txt"
     if overwrite or not table.exists():
         calc_geom_feature = _deps.tls_module("processing.calc_geom_feature")
-        points, xy_offset = _read_points(classified_las, cut_percent, clean_pc, recenter)
+        points, offset = _read_points(classified_las, cut_percent, clean_pc, recenter)
         calc_geom_feature.generate_geom_feat_from_pcd(params, points, out_dir, stem)
     elif metadata_path.exists():
         # Reusing the table: keep the shift it was made with.
-        xy_offset = tuple(json.loads(metadata_path.read_text())["xy_offset"])
+        meta = json.loads(metadata_path.read_text())
+        offset = tuple(meta.get("offset") or (*meta["xy_offset"], 0.0))
     else:
         raise FileNotFoundError(
             f"{table} exists but {metadata_path} does not, so its recentring is unknown; rerun with overwrite=True"
@@ -104,12 +117,12 @@ def _project_full(classified_las, out_dir, stem, size, angular_res, h_fov, v_fov
             h_fov=tuple(h_fov),
             input_path=table,
         )
-    return table, cube, xy_offset
+    return table, cube, offset
 
 
 def _project_fast(classified_las, out_dir, stem, size, angular_res, cut_percent, clean_pc, recenter):
     """CPU projection of only the channels the PNGs need (see ``fast_projection``)."""
-    points, xy_offset = _read_points(classified_las, cut_percent, clean_pc, recenter)
+    points, offset = _read_points(classified_las, cut_percent, clean_pc, recenter)
     cube_data = fast_projection.project_points(points, size, angular_res)
 
     table = out_dir / "pcd" / f"{stem}_points.npz"
@@ -118,7 +131,7 @@ def _project_fast(classified_las, out_dir, stem, size, angular_res, cut_percent,
     np.save(cube, cube_data)
     meta = {"channel_names": fast_projection.CHANNELS, "shape": list(cube_data.shape), "dtype": str(cube_data.dtype)}
     cube.with_name(f"{stem}_image_cube_meta.yaml").write_text(yaml.safe_dump(meta))
-    return table, cube, xy_offset
+    return table, cube, offset
 
 
 def project_point_cloud(
@@ -192,12 +205,12 @@ def project_point_cloud(
         run_fueldeep3d(las_path, classified_las, fueldeep3d_dir=fueldeep3d_dir, model_path=model_path)
 
     if method == "full":
-        table, cube, xy_offset = _project_full(
+        table, cube, offset = _project_full(
             classified_las, out_dir, stem, size, angular_res, h_fov, v_fov, params,
             cut_percent, clean_pc, recenter, overwrite, metadata_path,
         )
     else:
-        table, cube, xy_offset = _project_fast(
+        table, cube, offset = _project_fast(
             classified_las, out_dir, stem, size, angular_res, cut_percent, clean_pc, recenter
         )
 
@@ -227,7 +240,9 @@ def project_point_cloud(
         "v_fov": list(v_fov),
         "cut_percent": cut_percent,
         "clean_pc": clean_pc,
-        "xy_offset": list(xy_offset),  # subtracted from X/Y in the points table
+        # Subtracted from the points table; xy_offset is kept so older readers still work.
+        "offset": list(offset),
+        "xy_offset": list(offset[:2]),
         "geom_params": params if method == "full" else None,
         "class_colors": {str(k): list(v) for k, v in CLASS_COLORS.items()},
         "outputs": {k: str(v) for k, v in asdict(outputs).items()},
